@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pink Holiday Magic (AI Edition)</title>
+
+    <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&family=Quicksand:wght@300&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            /* 提取自你的代码配色 */
+            --bg-color: #1F0F12;
+            --pink-light: #FFB6C1;
+            --pink-deep: #D87093;
+            --gold: #FFD700;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: var(--bg-color);
+            font-family: 'Quicksand', sans-serif;
+            user-select: none;
+        }
+
+        /* UI 层 */
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 10;
+            transition: opacity 0.8s ease;
+        }
+
+        .ui-hidden { opacity: 0 !important; pointer-events: none !important; }
+
+        /* 标题设计 - 更加少女风 */
+        h1 {
+            font-family: 'Dancing Script', cursive;
+            font-size: clamp(50px, 8vw, 90px);
+            text-align: center;
+            margin-top: 5vh;
+            color: #FFC0CB;
+            text-shadow: 0 0 20px rgba(255, 105, 180, 0.6);
+            letter-spacing: 2px;
+            animation: float 3s ease-in-out infinite;
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        /* 按钮样式 */
+        .controls-area {
+            position: absolute; bottom: 50px; width: 100%;
+            text-align: center; pointer-events: auto;
+        }
+
+        .pink-btn {
+            background: rgba(255, 182, 193, 0.1);
+            backdrop-filter: blur(8px);
+            border: 1px solid var(--pink-light);
+            color: var(--pink-light);
+            padding: 12px 35px;
+            font-family: 'Quicksand', sans-serif;
+            font-size: 16px;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 0 15px rgba(255, 105, 180, 0.2);
+        }
+
+        .pink-btn:hover {
+            background: rgba(255, 182, 193, 0.3);
+            box-shadow: 0 0 30px rgba(255, 105, 180, 0.6);
+            transform: scale(1.05);
+        }
+
+        .status-text {
+            display: block; margin-top: 15px;
+            color: rgba(255, 192, 203, 0.6);
+            font-size: 13px;
+        }
+
+        /* 加载动画 */
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--bg-color);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            z-index: 9999; transition: opacity 1s ease;
+        }
+
+        .heart-loader {
+            width: 50px; height: 50px;
+            background: #FF69B4;
+            transform: rotate(45deg);
+            animation: heart-beat 1s infinite;
+        }
+        .heart-loader:before, .heart-loader:after {
+            content: ""; position: absolute; width: 50px; height: 50px;
+            background: #FF69B4; border-radius: 50%;
+        }
+        .heart-loader:before { top: -25px; left: 0; }
+        .heart-loader:after { top: 0; left: -25px; }
+
+        @keyframes heart-beat {
+            0% { transform: rotate(45deg) scale(0.8); }
+            5% { transform: rotate(45deg) scale(0.9); }
+            10% { transform: rotate(45deg) scale(0.8); }
+            15% { transform: rotate(45deg) scale(1); }
+            50% { transform: rotate(45deg) scale(0.8); }
+            100% { transform: rotate(45deg) scale(0.8); }
+        }
+
+        #webcam-container { position: absolute; opacity: 0; pointer-events: none; }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+                "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="heart-loader"></div>
+        <div style="margin-top: 40px; color: #FFB6C1; font-family: 'Quicksand';">Pink Magic Loading...</div>
+    </div>
+
+    <div id="ui-layer">
+        <h1>Merry Christmas</h1>
+        <div class="controls-area">
+            <button class="pink-btn" onclick="document.getElementById('file-in').click()">Add Photo</button>
+            <input type="file" id="file-in" accept="image/*" style="display: none;">
+            <span class="status-text" id="status-span">Waiting for AI... (Press H to Hide)</span>
+        </div>
+    </div>
+
+    <div id="webcam-container">
+        <video id="webcam" autoplay playsinline></video>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+        // --- 你的专属配色表 ---
+        const PALETTE = {
+            bg: 0x1F0F12,
+            pinks: [0xD87093, 0xFF69B4, 0xFFB6C1], // 深粉, 亮粉, 浅粉
+            ribbon: 0xFFFFFF, // 白色丝带
+            star: 0xFFD700
+        };
+
+        const STATE = {
+            mode: 'TREE',
+            time: 0,
+            photoMesh: null,
+            aiReady: false
+        };
+
+        let scene, camera, renderer, composer, controls;
+        let mainGroup;
+        let handLandmarker, videoElement;
+
+        // 生成柔和的圆形粒子贴图 (模拟 Canvas 的 arc)
+        function createSoftDotTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32; canvas.height = 32;
+            const ctx = canvas.getContext('2d');
+            const grad = ctx.createRadialGradient(16,16,0, 16,16,16);
+            grad.addColorStop(0, 'rgba(255,255,255,1)');
+            grad.addColorStop(0.5, 'rgba(255,255,255,0.5)');
+            grad.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0,0,32,32);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        async function init() {
+            // 1. 场景基础
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(PALETTE.bg);
+            // 添加一点粉色雾气
+            scene.fog = new THREE.FogExp2(PALETTE.bg, 0.02);
+
+            camera = new THREE.PerspectiveCamera(55, window.innerWidth/window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 2, 45); // 稍微拉远一点视角
+
+            renderer = new THREE.WebGLRenderer({ antialias: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            // 2. 后期处理 (Bloom) - 让粉色发光
+            const renderPass = new RenderPass(scene, camera);
+            // 阈值调低，让更多粉色发光；强度适中，避免过曝
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0.2;
+            bloomPass.strength = 0.8;
+            bloomPass.radius = 0.8;
+
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderPass);
+            composer.addPass(bloomPass);
+
+            // 3. 构建粉色圣诞树
+            mainGroup = new THREE.Group();
+            scene.add(mainGroup);
+
+            buildPinkTree();
+            buildWhiteRibbon(); // 你的白色丝带！
+            buildStar();        // 你的黄色星星！
+
+            // 灯光
+            const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(ambient);
+            const pLight = new THREE.PointLight(0xFFB6C1, 1, 50);
+            pLight.position.set(5, 10, 5);
+            scene.add(pLight);
+
+            // 4. 交互
+            setupControls();
+
+            // 5. 启动循环
+            animate();
+
+            // 6. 加载 AI
+            loadAIWithTimeout();
+        }
+
+        // --- 核心：构建粉色粒子树 ---
+        function buildPinkTree() {
+            const count = 7000;
+            const geo = new THREE.BufferGeometry();
+            const pos = [];
+            const cols = [];
+            const sizes = [];
+
+            const colorHelper = new THREE.Color();
+
+            for(let i=0; i<count; i++) {
+                const t = i / count;
+                // 树的形状：圆锥
+                const angle = t * 120 + Math.random() * Math.PI * 2;
+                const radius = (1 - t) * 14 + (Math.random() * 2);
+                const y = t * 28 - 12; // 高度范围
+
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+
+                pos.push(x, y, z);
+
+                // 随机选择粉色系
+                const hex = PALETTE.pinks[Math.floor(Math.random() * PALETTE.pinks.length)];
+                colorHelper.setHex(hex);
+                cols.push(colorHelper.r, colorHelper.g, colorHelper.b);
+
+                sizes.push(Math.random() * 0.4 + 0.2); // 粒子大小
+            }
+
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+            geo.setAttribute('size', new THREE.Float32BufferAttribute(sizes, 1));
+
+            // 保存原始位置用于动画
+            geo.userData = { originalPos: pos.slice() };
+
+            const mat = new THREE.PointsMaterial({
+                size: 0.5,
+                vertexColors: true,
+                map: createSoftDotTexture(),
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                transparent: true,
+                opacity: 0.9,
+                sizeAttenuation: true
+            });
+
+            const points = new THREE.Points(geo, mat);
+            points.name = "pinkTree";
+            mainGroup.add(points);
+        }
+
+        // --- 核心：构建白色丝带 (Ribbon) ---
+        function buildWhiteRibbon() {
+            const count = 2000;
+            const geo = new THREE.BufferGeometry();
+            const pos = [];
+
+            for(let i=0; i<count; i++) {
+                // 丝带逻辑：更紧密的螺旋，稍微浮在树表面
+                const t = i / count; // 0 to 1
+                const h = t * 28 - 12; // 与树同高
+                const baseR = (1 - t) * 14;
+
+                // 丝带向外扩一点点 (+0.5)
+                const r = baseR + 0.5;
+
+                // 螺旋圈数 (12圈)
+                const theta = t * Math.PI * 2 * 8;
+
+                const x = Math.cos(theta) * r;
+                const z = Math.sin(theta) * r;
+
+                // 稍微加一点随机抖动，让它像雪花带
+                pos.push(x + (Math.random()-0.5)*0.5, h, z + (Math.random()-0.5)*0.5);
+            }
+
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            geo.userData = { originalPos: pos.slice() };
+
+            const mat = new THREE.PointsMaterial({
+                color: PALETTE.ribbon,
+                size: 0.4,
+                map: createSoftDotTexture(),
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                transparent: true,
+                opacity: 0.8,
+                sizeAttenuation: true
+            });
+
+            const ribbon = new THREE.Points(geo, mat);
+            ribbon.name = "ribbon";
+            mainGroup.add(ribbon);
+        }
+
+        // --- 构建顶部的星星 ---
+        function buildStar() {
+            const starGeo = new THREE.SphereGeometry(1.2, 16, 16);
+            const starMat = new THREE.MeshBasicMaterial({ color: PALETTE.star });
+            const star = new THREE.Mesh(starGeo, starMat);
+            star.position.set(0, 16.5, 0); // 树顶
+
+            // 给星星加个光晕
+            const glowGeo = new THREE.SpriteMaterial({
+                map: createSoftDotTexture(),
+                color: PALETTE.star,
+                blending: THREE.AdditiveBlending
+            });
+            const glow = new THREE.Sprite(glowGeo);
+            glow.scale.set(8, 8, 1);
+            star.add(glow);
+
+            mainGroup.add(star);
+        }
+
+        // --- 控制与 AI 逻辑 (保持不变) ---
+        function setupControls() {
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.autoRotate = true;
+            controls.autoRotateSpeed = 0.8; // 稍微快一点
+
+            window.addEventListener('keydown', (e) => {
+                if(e.key.toLowerCase() === 'h') document.getElementById('ui-layer').classList.toggle('ui-hidden');
+            });
+
+            document.getElementById('file-in').addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if(file) {
+                    const reader = new FileReader();
+                    reader.onload = (ev) => loadPhoto(ev.target.result);
+                    reader.readAsDataURL(file);
+                }
+            });
+        }
+
+        function loadPhoto(url) {
+            if(STATE.photoMesh) mainGroup.remove(STATE.photoMesh);
+            new THREE.TextureLoader().load(url, (tex) => {
+                tex.colorSpace = THREE.SRGBColorSpace;
+                // 粉色相框
+                const ar = tex.image.width / tex.image.height;
+                const geo = new THREE.BoxGeometry(6, 6/ar, 0.2);
+                const mat = [
+                    new THREE.MeshStandardMaterial({ color: PALETTE.pink_light }),
+                    new THREE.MeshStandardMaterial({ color: PALETTE.pink_light }),
+                    new THREE.MeshStandardMaterial({ color: PALETTE.pink_light }),
+                    new THREE.MeshStandardMaterial({ color: PALETTE.pink_light }),
+                    new THREE.MeshBasicMaterial({ map: tex }),
+                    new THREE.MeshStandardMaterial({ color: PALETTE.pink_light })
+                ];
+                STATE.photoMesh = new THREE.Mesh(geo, mat);
+                STATE.photoMesh.position.set(0, 5, 12);
+                mainGroup.add(STATE.photoMesh);
+                STATE.mode = 'FOCUS';
+            });
+        }
+
+        async function loadAIWithTimeout() {
+            const statusSpan = document.getElementById('status-span');
+            const loader = document.getElementById('loader');
+
+            const timeout = new Promise((resolve) => setTimeout(() => resolve('TIMEOUT'), 5000));
+            const aiLoad = (async () => {
+                try {
+                    const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+                    handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                        baseOptions: {
+                            modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+                            delegate: "GPU"
+                        },
+                        runningMode: "VIDEO",
+                        numHands: 1
+                    });
+                    videoElement = document.getElementById("webcam");
+                    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                    videoElement.srcObject = stream;
+                    STATE.aiReady = true;
+                    return 'SUCCESS';
+                } catch(e) { return 'FAILED'; }
+            })();
+
+            const result = await Promise.race([aiLoad, timeout]);
+            loader.style.opacity = 0;
+            setTimeout(() => loader.remove(), 1000);
+
+            if(result !== 'SUCCESS') statusSpan.innerText = "Mouse Mode Only (Pink & Magical)";
+            else statusSpan.innerText = "AI Ready! (Pinch to Focus)";
+        }
+
+        function processGestures() {
+            if(!STATE.aiReady || !handLandmarker || !videoElement.srcObject) return;
+            if(videoElement.currentTime !== undefined) {
+                const now = performance.now();
+                const results = handLandmarker.detectForVideo(videoElement, now);
+                if(results.landmarks && results.landmarks.length > 0) {
+                    const lm = results.landmarks[0];
+                    const handX = lm[9].x;
+                    mainGroup.rotation.y = (handX - 0.5) * -4; // 反向映射更自然
+                    controls.autoRotate = false;
+
+                    const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+                    if(pinch < 0.05) STATE.mode = 'FOCUS';
+                    else if(pinch > 0.2) STATE.mode = 'TREE';
+                } else {
+                    controls.autoRotate = true;
+                }
+            }
+        }
+
+        function updateParticles() {
+            STATE.time += 0.01;
+
+            // 1. 更新粉色树
+            const tree = mainGroup.getObjectByName("pinkTree");
+            if(tree) {
+                const pos = tree.geometry.attributes.position.array;
+                const orig = tree.geometry.userData.originalPos;
+                const sizes = tree.geometry.attributes.size.array;
+
+                for(let i=0; i<pos.length/3; i++) {
+                    const idx = i*3;
+                    // 呼吸闪烁
+                    sizes[i] = 0.3 + Math.sin(STATE.time * 2 + i) * 0.15;
+
+                    let tx = orig[idx], ty = orig[idx+1], tz = orig[idx+2];
+
+                    if(STATE.mode === 'FOCUS') {
+                        tx *= 3; tz *= 3; // 炸开
+                    }
+
+                    pos[idx] += (tx - pos[idx]) * 0.05;
+                    pos[idx+1] += (ty - pos[idx+1]) * 0.05;
+                    pos[idx+2] += (tz - pos[idx+2]) * 0.05;
+                }
+                tree.geometry.attributes.position.needsUpdate = true;
+                tree.geometry.attributes.size.needsUpdate = true;
+            }
+
+            // 2. 更新白色丝带 (Ribbon)
+            const ribbon = mainGroup.getObjectByName("ribbon");
+            if(ribbon && STATE.mode === 'TREE') {
+                ribbon.rotation.y += 0.005; // 丝带自己也在慢速旋转
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            processGestures();
+            updateParticles();
+            composer.render();
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        init();
+    </script>
+</body>
+</html>
